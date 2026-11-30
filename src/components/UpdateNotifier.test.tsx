@@ -1,10 +1,10 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const { checkMock, policyMock, installMock, diagnosticMock } = vi.hoisted(() => ({
-  checkMock: vi.fn(), policyMock: vi.fn(), installMock: vi.fn(), diagnosticMock: vi.fn(),
+const { checkMock, installMock, diagnosticMock } = vi.hoisted(() => ({
+  checkMock: vi.fn(), installMock: vi.fn(), diagnosticMock: vi.fn(),
 }));
-vi.mock("../services/appUpdates", () => ({ getAppUpdatePolicy: policyMock, installAppUpdate: installMock }));
+vi.mock("../services/appUpdates", () => ({ installAppUpdate: installMock }));
 vi.mock("../utils/notificationPolicy", () => ({ reportDiagnostic: diagnosticMock }));
 
 vi.mock("@tauri-apps/api/core", () => ({
@@ -25,7 +25,6 @@ describe("UpdateNotifier", () => {
   beforeEach(() => {
     vi.useFakeTimers();
     checkMock.mockReset();
-    policyMock.mockReset().mockResolvedValue({ canSelfUpdate: true, reason: "per_user_nsis" });
     installMock.mockReset().mockImplementation(() => new Promise(() => {}));
     diagnosticMock.mockReset();
     update.downloadAndInstall.mockReset();
@@ -106,42 +105,15 @@ describe("UpdateNotifier", () => {
     await act(() => vi.advanceTimersByTimeAsync(1_500));
   }
 
-  it.each(["managed_msi", "machine_installation", "protected_installation", "installation_check_failed"])(
-    "does not invoke an installer or restart for %s", async (reason) => {
-      policyMock.mockResolvedValue({ canSelfUpdate: false, reason });
-      await showUpdate();
-      await act(async () => fireEvent.click(screen.getByText("Jetzt aktualisieren")));
-      expect(installMock).not.toHaveBeenCalled();
-      expect(update.downloadAndInstall).not.toHaveBeenCalled();
-      expect(screen.getByRole("dialog", { name: "Update" })).toHaveTextContent("Updates durch die EDV");
-      expect(screen.queryByText(/abgeschlossen/)).toBeNull();
-    },
-  );
-
-  it("fails closed when checking installation permissions fails", async () => {
-    policyMock.mockRejectedValue(new Error("os error: denied"));
-    await showUpdate();
-    await act(async () => fireEvent.click(screen.getByText("Jetzt aktualisieren")));
-    expect(installMock).not.toHaveBeenCalled();
-    expect(screen.getByRole("dialog", { name: "Update" })).toHaveTextContent("Update nicht abgeschlossen");
-    expect(screen.queryByText(/os error/)).toBeNull();
-    expect(diagnosticMock).toHaveBeenCalledWith(expect.objectContaining({ level: "error", message: "os error: denied" }));
-  });
-
-  it("shows a modal immediately and only installs once after eligibility is confirmed", async () => {
-    let resolvePolicy!: (value: unknown) => void;
-    policyMock.mockImplementation(() => new Promise(resolve => { resolvePolicy = resolve; }));
+  it("always invokes the native user-profile updater without an MSI/EDV gate", async () => {
     await showUpdate();
     const button = screen.getByText("Jetzt aktualisieren");
     act(() => { fireEvent.click(button); fireEvent.click(button); });
     expect(screen.getByRole("dialog", { name: "DMH Backup aktualisieren" })).toHaveAttribute("aria-modal", "true");
-    expect(screen.getByRole("status")).toHaveTextContent("vorbereitet");
-    expect(screen.getByRole("progressbar")).not.toHaveAttribute("value");
-    expect(installMock).not.toHaveBeenCalled();
-    await act(async () => resolvePolicy({ canSelfUpdate: true, reason: "per_user_nsis" }));
-    expect(policyMock).toHaveBeenCalledOnce();
     expect(installMock).toHaveBeenCalledOnce();
     expect(installMock).toHaveBeenCalledWith(42, expect.any(Function));
+    expect(update.downloadAndInstall).not.toHaveBeenCalled();
+    expect(screen.queryByText("Updates durch die EDV")).toBeNull();
   });
 
   it("shows download percentage then indeterminate installation without claiming success", async () => {
@@ -204,11 +176,13 @@ describe("UpdateNotifier", () => {
     expect(screen.getByRole("dialog", { name: "DMH Backup aktualisieren" })).toBeVisible();
   });
 
-  it("handles a policy change during download without launching a fallback installer", async () => {
-    installMock.mockRejectedValueOnce("update_managed: machine_installation");
+  it("keeps retry available if the native installer cannot start", async () => {
+    installMock.mockRejectedValueOnce("update_launch_failed: access denied");
     await showUpdate();
     await act(async () => fireEvent.click(screen.getByText("Jetzt aktualisieren")));
-    expect(screen.getByRole("dialog", { name: "Update" })).toHaveTextContent("Updates durch die EDV");
+    expect(screen.getByRole("dialog", { name: "Update" })).toHaveTextContent("Update nicht abgeschlossen");
+    expect(screen.getByRole("button", { name: "Erneut versuchen" })).toBeVisible();
+    expect(diagnosticMock).toHaveBeenCalledWith(expect.objectContaining({ level: "error", message: "update_launch_failed: access denied" }));
     expect(update.downloadAndInstall).not.toHaveBeenCalled();
   });
 

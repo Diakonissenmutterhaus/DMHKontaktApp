@@ -1,52 +1,44 @@
-# Windows-Updates ohne Administratorabfrage
+# Windows-Updates im Benutzerprofil
 
-## Installation und Zuständigkeit
+Der Button „Jetzt aktualisieren“ startet für NSIS-, MSI- und portable Installationen denselben Ablauf: signiertes Paket herunterladen, lokale Sicherung erstellen, still im Benutzerprofil installieren und die neue Version starten. Eine AD-Mitgliedschaft oder eine HKCU-Installationsregistrierung ist nicht erforderlich. Die frühere Meldung „Updates durch die EDV“ entfällt.
 
-| Installation | Updateweg |
-| --- | --- |
-| NSIS-EXE, im Benutzerkontext unter LocalAppData installiert | In der App: Download mit Fortschritt, signierte Prüfung, stille Installation und automatischer Neustart |
-| MSI oder Installation unter Program Files / für alle Benutzer | Biteno Endpoint Agent / zentrale Softwareverteilung mit SYSTEM-Rechten |
-| Unbekannte, nicht beschreibbare oder widersprüchliche Installation | Keine Installation durch die App; EDV prüft die Verteilung |
+## Installationsweg
 
-Der NSIS-Installer ist ausdrücklich auf `currentUser` eingestellt. Der Tauri-Updater verwendet `quiet` (NSIS: `/S /R`). UAC und Windows-Berechtigungen werden nicht verändert.
+- Der Updater fordert ausdrücklich `windows-x86_64-nsis` an, auch aus einer MSI-Version.
+- Tauri prüft die Paketsignatur vor dem Schreiben/Ausführen. Der native Befehl akzeptiert nur die von Tauri erzeugte Ressource, keine URL oder Installerargumente vom Frontend.
+- Ab Version **0.1.48** enthält der NSIS-Installer die benutzerspezifische Vorlage. Ältere Pakete werden vom neuen Installationsbefehl abgewiesen, weil deren MSI-Erkennung eine administrative Deinstallation auslösen könnte.
+- Ziel ist ausschließlich `LocalAppData\DMH Backup` (beim Admin-Test dessen eigener Produktordner). Alte InstallLocation-Werte und `/D`-Argumente dürfen den Zielpfad nicht nach Program Files umlenken.
+- MSI/HKLM-Installationen bleiben unangetastet. Es gibt keine Reparatur, Deinstallation, UAC-Abschaltung oder Änderung von Unternehmensrichtlinien.
+- Startmenü- und Desktopverknüpfungen des aktuellen Benutzers zeigen nach der Installation auf die neue Kopie. Gepinnte alte MSI-Verknüpfungen werden durch den neuen App-Launcher auf eine neuere Benutzerkopie weitergeleitet. Entwicklungsbuilds werden nicht weitergeleitet.
+- Datenbank, Konten und Einstellungen behalten dieselbe App-ID und denselben AppData-Speicher. Vor dem Übergang wird die vorhandene Abschlusssicherung ausgeführt.
 
-Der native Befehl prüft vor dem Download und erneut vor der Installation:
+## Übergabe und Fehler
 
-- Die laufende EXE stammt aus einem NSIS-Paket.
-- Es gibt keine gleichnamige Installation in HKLM (32- und 64-Bit-Sicht). Insbesondere darf NSIS keine alte MSI-Installation entfernen.
-- Der tatsächliche, aufgelöste Installationspfad liegt unter LocalAppData dieses Benutzers und stimmt mit dessen HKCU-Installationsregistrierung überein.
-- Das Installationsverzeichnis ist beschreibbar.
+Der native Befehl sperrt parallele Installationen und kontrolliert das Benutzerverzeichnis vor und nach dem Download. Signatur-, Schreib- und Startfehler lassen die App geöffnet und werden an die EDV-Diagnose gegeben. Benutzer sehen einen kurzen Wiederholen-Dialog statt technischer Details oder einer behaupteten EDV-Verteilung.
 
-Bei unbekanntem Zustand wird kein Installer gestartet. Die Weboberfläche kann die allgemeinen Installationsbefehle des Updater-Plugins nicht mehr direkt verwenden. Signaturprüfung und Download bleiben beim Tauri-Updater. Gleichzeitige Installationen sind im Frontend und im nativen Prozess gesperrt.
+Der Prozessstart verwendet `CreateProcess` über Rust `Command`, keinen `runas`-Aufruf. Der Installer läuft mit `RequestExecutionLevel user`, `/S /R /UPDATE` und wartet bis zu 30 Sekunden auf das Ende des alten App-Prozesses. Während dieses Übergangs wird kein Erfolg behauptet. Updates installieren oder aktualisieren WebView2 nicht nebenbei.
 
-## Einmalige Umstellung bestehender PCs
+Abgelaufene Paketdateien werden nur aus dem eigenen Update-Zwischenspeicher entfernt. Die ursprüngliche MSI-Installation wird weiter vom Endpoint-Agent verwaltet. Es sollte keine weitere ältere MSI über neuere Benutzerkopien verteilt werden; deren Launcher bevorzugt die tatsächlich neuere EXE anhand ihrer Dateiversion.
 
-Bereits ausgelieferte Versionen enthalten diese Prüfung noch nicht. Ein neuer Release ändert deren Installationsrechte und bisherigen Updater nicht rückwirkend. Den ersten korrigierten Build daher über die Biteno-Verteilung ausrollen.
+## Einmalige Einführung
 
-Für künftige Selbstupdates die NSIS-EXE **im Kontext des angemeldeten Benutzers** ausführen. Nicht als SYSTEM installieren: Das würde in das Profil des Dienstkontos schreiben. Beispiel für eine von der EDV freigegebene, lokal bereitgestellte EXE:
+Die bereits veröffentlichte **0.1.47** enthält weiterhin die alte Sperre. Diese kann nicht durch ein neues Update-Manifest rückwirkend geändert werden. Auf betroffenen Firmen-PCs muss die erste korrigierte Version daher einmal über Biteno/Endpoint verteilt werden. Danach funktioniert der manuelle Button auch aus der korrigierten MSI. Auf privaten PCs kann die korrigierte Benutzer-EXE einmal installiert werden.
 
-```powershell
-Start-Process -FilePath 'C:\Deployment\DMH-Backup-setup.exe' -ArgumentList '/S' -Wait -WindowStyle Hidden
-```
+Windows-Rechte werden respektiert: AppLocker/WDAC, ein gesperrtes Benutzerverzeichnis, fehlender Speicher oder ein absichtlich als Administrator gestarteter Prozess können weiterhin eine Installation verhindern. Keine Software kann für diese Fälle einen erfolgreichen Selbstupdate garantieren. UAC wird dabei nicht angefordert; der Fehler bleibt in der Diagnose und die UI erlaubt einen erneuten Versuch.
 
-Existiert eine MSI-Installation, muss deren Entfernung/Umstellung zuerst zentral mit den vorhandenen Agent-Rechten erfolgen. Benutzerdaten unter AppData bleiben erhalten; vor der Umstellung den Datenbestand sichern und auf einem Pilot-PC prüfen. Nicht parallel MSI und NSIS desselben Produkts weiter verteilen.
-
-Alternativ MSI als zentral verwaltetes Produkt beibehalten. Dann verteilt die Biteno-Konsole jede neue MSI unter SYSTEM, ohne Benutzerdialog:
+## Reproduzierbare Tests
 
 ```powershell
-$process = Start-Process msiexec.exe -ArgumentList '/i "C:\Deployment\DMH-Backup.msi" /qn /norestart' -Wait -PassThru -WindowStyle Hidden
-if ($process.ExitCode -notin @(0, 3010)) { throw "MSI-Update fehlgeschlagen: $($process.ExitCode)" }
+node scripts/build-user-update-fixture.mjs
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/test-user-update-installer.ps1 -Installer "$PWD\test-results\updater-installer-fixture\target\release\bundle\nsis\DMH Update Fixture_0.1.48_x64-setup.exe"
 ```
 
-Diese Befehle sind für die Softwareverteilung, nicht für Standardbenutzer. Der App-Button kann den Biteno-Agent nicht selbst beauftragen: Dafür ist keine Agent-Schnittstelle konfiguriert. Die App meldet bei verwalteten Installationen, dass Updates durch die EDV verteilt werden.
+Der Test läuft mit einem nicht erhöhten Token. Er installiert ausschließlich `DMH Update Fixture`, prüft alte geschützte Installationspfade, wartet auf den Vorgängerprozess, erhält vorhandene Testdaten, prüft neue Benutzerverknüpfungen/Neustart und wiederholt das Update. Anschließend entfernt er nur seine eigenen Testdateien und HKCU-Schlüssel. Es werden weder Outlook noch echte App-Daten oder MSI-Registrierungen verändert.
 
-## Prüfung vor Verteilung
+Zusätzlich: `cargo test --lib updates::`, `vitest run src/components/UpdateNotifier.test.tsx`, `playwright test e2e/update-flow.spec.ts`.
 
-- Standardbenutzer, per-user NSIS: Update mit gültiger Signatur; kein UAC/Installerfenster; App startet mit neuer Version und vorhandenen Daten.
-- Machine-MSI und parallele MSI/NSIS: App startet keinen Installer und bleibt geöffnet.
-- Netzwerk-/Signaturfehler: kein Neustart, keine Erfolgsmeldung; erneuter Versuch möglich.
-- AD/AppLocker/WDAC-Richtlinien können Benutzerinstallationen oder deren Start verhindern. Solche PCs zentral verwalten.
+## Gepflegte Installer-Vorlage
 
-Der Fortschritt zeigt den tatsächlichen Downloadanteil; während Installation/Neustart bleibt er unbestimmt. Der alte Prozess meldet nicht vorzeitig „abgeschlossen“. Nach dem Installerstart beendet Tauri den alten Prozess; während des eigentlichen Dateiaustauschs kann dessen Ladefenster nicht weiter sichtbar bleiben.
+`src-tauri/installer/user-installer.nsi` stammt aus **tauri-cli-v2.11.2 / tauri-bundler 2.9.2**. Die MIT-Lizenz liegt daneben. Anpassungen: keine MSI-Deinstallation, festes Benutzerziel, kontrollierte Prozessübergabe, keine WebView-Nebeninstallation im Updatemodus, Erneuerung der Benutzerverknüpfungen. Bei einem Tauri-CLI-Upgrade muss die Vorlage mit dem Upstream abgeglichen und der Installer-Test erneut ausgeführt werden.
 
-Referenzen: [Tauri Updater](https://v2.tauri.app/plugin/updater/), [Windows-Installer](https://v2.tauri.app/distribute/windows-installer/).
+Referenzen: [Tauri Windows Installer](https://v2.tauri.app/distribute/windows-installer/), [Microsoft: Installation Context](https://learn.microsoft.com/en-us/windows/win32/msi/installation-context).

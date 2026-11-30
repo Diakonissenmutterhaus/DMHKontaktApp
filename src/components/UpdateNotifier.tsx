@@ -4,20 +4,19 @@ import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { isTauri } from "@tauri-apps/api/core";
 import { check } from "@tauri-apps/plugin-updater";
-import { getAppUpdatePolicy, installAppUpdate } from "../services/appUpdates";
+import { installAppUpdate } from "../services/appUpdates";
 import { reportDiagnostic } from "../utils/notificationPolicy";
 import { m365SafeImportTestMode } from "../utils/automaticCalendarSync";
 import "./UpdateNotifier.css";
 
 type AvailableUpdate = NonNullable<Awaited<ReturnType<typeof check>>>;
-type UpdateStatus = "available" | "checking" | "downloading" | "installing" | "managed" | "error";
+type UpdateStatus = "available" | "checking" | "downloading" | "installing" | "error";
 
 export const updateAvailableEvent = "dmh:update-available";
 const dismissedUpdateKey = "agendakontakte.dismissedUpdateVersion";
 const retryDelayMs = 60_000;
 const regularCheckDelayMs = 30 * 60_000;
 const snoozeDelayMs = 4 * 60 * 60_000;
-const managedMessage = "Updates werden auf diesem PC durch die EDV verteilt. Sie müssen nichts installieren.";
 
 function updateIsSnoozed(version: string): boolean {
   const rawValue = localStorage.getItem(dismissedUpdateKey);
@@ -131,13 +130,6 @@ export function UpdateNotifier() {
     setProgress(null);
     setMessage("Aktualisierung wird vorbereitet …");
     try {
-      const policy = await getAppUpdatePolicy();
-      if (!policy?.canSelfUpdate) {
-        setStatus("managed");
-        setMessage(managedMessage);
-        void reportDiagnostic({ origin: "UpdateNotifier", operation: "update_policy", level: "info", message: "Self-update deferred to EDV: " + (policy?.reason ?? "unknown_installation") });
-        return;
-      }
       let downloaded = 0;
       let contentLength = 0;
       setStatus("downloading");
@@ -165,10 +157,9 @@ export function UpdateNotifier() {
       throw new Error("update_installer_did_not_take_over");
     } catch (error) {
       const detail = error instanceof Error ? error.message : String(error);
-      const managed = detail.startsWith("update_managed:");
-      setStatus(managed ? "managed" : "error");
-      setMessage(managed ? managedMessage : "Die Aktualisierung konnte nicht abgeschlossen werden. Bitte später erneut versuchen oder die EDV informieren.");
-      void reportDiagnostic({ origin: "UpdateNotifier", operation: "install_update", level: managed ? "info" : "error", message: detail });
+      setStatus("error");
+      setMessage("Die Aktualisierung konnte nicht abgeschlossen werden. Bitte später erneut versuchen oder die EDV informieren.");
+      void reportDiagnostic({ origin: "UpdateNotifier", operation: "install_update", level: "error", message: detail });
     } finally { installing.current = false; }
   };
 
@@ -179,13 +170,13 @@ export function UpdateNotifier() {
     <section className={"update-notifier " + status} role="dialog" aria-live="polite" aria-label="Update">
       <StatusIcon className="update-notifier-icon" size={26} aria-hidden="true" />
       <div className="update-notifier-copy">
-        <strong>{status === "error" ? "Update nicht abgeschlossen" : status === "managed" ? "Updates durch die EDV" : "Neue Version verfügbar"}</strong>
+        <strong>{status === "error" ? "Update nicht abgeschlossen" : "Neue Version verfügbar"}</strong>
         <p>{message || "Version " + availableUpdate.version + " kann jetzt installiert werden."}</p>
       </div>
       <div className="update-notifier-actions">
         {status === "available" && <><button className="primary" type="button" onClick={installUpdate}>Jetzt aktualisieren</button><button type="button" onClick={dismiss}>Später</button></>}
         {status === "error" && <button className="primary" type="button" onClick={installUpdate}>Erneut versuchen</button>}
-        {(status === "error" || status === "managed") && <button type="button" onClick={dismiss}>Schließen</button>}
+        {status === "error" && <button type="button" onClick={dismiss}>Schließen</button>}
       </div>
     </section>
   );

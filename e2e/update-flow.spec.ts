@@ -69,12 +69,13 @@ test("update stays centered and modal through download and installation", async 
   expect(errors).toEqual([]);
 });
 
-test("managed MSI never invokes installation from the app", async ({ page }) => {
+test("MSI users get the same manual update flow without the EDV notice", async ({ page }) => {
   await openUpdater(page, false);
-  await expect(page.getByRole("dialog", { name: "Update" })).toContainText("Updates durch die EDV");
+  await expect(page.getByRole("dialog", { name: "DMH Backup aktualisieren" })).toBeVisible();
+  await expect(page.getByText("Updates durch die EDV")).toHaveCount(0);
   const commands = await page.evaluate(() => (window as any).updateCommands as string[]);
-  expect(commands).toContain("get_app_update_policy");
-  expect(commands).not.toContain("install_app_update");
+  expect(commands).not.toContain("get_app_update_policy");
+  expect(commands).toContain("install_app_update");
   expect(commands).not.toContain("plugin:updater|download_and_install");
   expect(commands).not.toContain("restart_app");
 });

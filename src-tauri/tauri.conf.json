@@ -43,7 +43,8 @@
       "certificateThumbprint": "F9CC201BC20CC23DF35B0E619F71CC9B2BF08BFF",
       "digestAlgorithm": "sha256",
       "nsis": {
-        "installMode": "currentUser"
+        "installMode": "currentUser",
+        "template": "installer/user-installer.nsi"
       }
     }
   },

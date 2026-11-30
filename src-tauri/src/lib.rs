@@ -10589,6 +10589,10 @@ fn create_shutdown_safety_backup(app: &AppHandle) -> Result<(), String> {
 }
 
 pub fn run() {
+    let context = tauri::generate_context!();
+    if updates::prefer_newer_user_installation(context.config()) {
+        return;
+    }
     tauri::Builder::default()
         // This must remain the first registered plugin. A second launch is
         // terminated and the already-running window is brought back instead.
@@ -10610,7 +10614,7 @@ pub fn run() {
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_clipboard_manager::init())
-        .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(updates::updater_plugin())
         .setup(|app| {
             #[cfg(all(debug_assertions, windows))]
             app.deep_link().register_all()?;
@@ -10741,7 +10745,6 @@ pub fn run() {
             write_export_file,
             reset_local_app_data,
             restart_app,
-            updates::get_app_update_policy,
             updates::install_app_update,
             delete_all_contacts,
             add_contact_to_group,
@@ -10849,7 +10852,7 @@ pub fn run() {
             vault::request_local_account_password_recovery,
             vault::complete_local_account_password_recovery
         ])
-        .run(tauri::generate_context!())
+        .run(context)
         .expect("Fehler beim Starten von DMH Backup");
 }
 
